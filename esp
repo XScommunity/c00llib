@@ -1,0 +1,507 @@
+--[[
+    ╔═══════════════════════════════════════════════════════════╗
+    ║           ESP LIBRARY - STANDALONE VERSION                ║
+    ║              Biblioteca de ESP para Roblox                ║
+    ╚═══════════════════════════════════════════════════════════╝
+    
+    Autor: Assistant
+    Versão: 1.0
+    Data: 2026
+    
+    Descrição:
+    Biblioteca completa de ESP (Extra Sensory Perception) para Roblox
+    com suporte a Highlight, Tracers, Setas direcionais e BillboardGui.
+]]--
+
+local ESPLibrary = {}
+ESPLibrary.__index = ESPLibrary
+ESPLibrary.Version = "1.0"
+ESPLibrary.Instances = {}
+
+-- Serviços
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+
+-- Variáveis locais
+local Camera = Workspace.CurrentCamera
+local LocalPlayer = Players.LocalPlayer
+
+-- ========================================
+-- CONFIGURAÇÕES PADRÃO
+-- ========================================
+ESPLibrary.DefaultSettings = {
+    -- Visual
+    FillColor = Color3.fromRGB(255, 255, 255),
+    OutlineColor = Color3.fromRGB(255, 255, 255),
+    TextColor = Color3.fromRGB(255, 255, 255),
+    
+    -- Transparência
+    FillTransparency = 0.5,
+    OutlineTransparency = 0,
+    
+    -- Texto
+    TextSize = 16,
+    TextFont = Enum.Font.Code,
+    ShowName = true,
+    ShowHealth = true,
+    ShowDistance = false,
+    
+    -- Distância
+    MaxDistance = 5000,
+    
+    -- Tracer
+    TracerEnabled = true,
+    TracerFrom = "Bottom", -- "Top", "Center", "Bottom"
+    TracerThickness = 2,
+    TracerColor = nil, -- nil = usa OutlineColor
+    
+    -- Seta (Arrow)
+    ArrowEnabled = true,
+    ArrowCenterOffset = 300,
+    ArrowSize = 20,
+    ArrowColor = nil, -- nil = usa OutlineColor
+    
+    -- Outros
+    TeamCheck = false,
+    Enabled = true
+}
+
+-- ========================================
+-- CLASSE ESP INDIVIDUAL
+-- ========================================
+local ESPObject = {}
+ESPObject.__index = ESPObject
+
+function ESPObject.new(model, settings)
+    local self = setmetatable({}, ESPObject)
+    
+    -- Propriedades
+    self.Model = model
+    self.Settings = settings or {}
+    self.Active = true
+    self.Connections = {}
+    
+    -- Mesclar settings com padrão
+    for key, value in pairs(ESPLibrary.DefaultSettings) do
+        if self.Settings[key] == nil then
+            self.Settings[key] = value
+        end
+    end
+    
+    -- Criar componentes
+    self:CreateComponents()
+    
+    -- Iniciar update loop
+    self:StartUpdateLoop()
+    
+    return self
+end
+
+function ESPObject:CreateComponents()
+    -- Criar Highlight
+    self.Highlight = Instance.new("Highlight")
+    self.Highlight.Name = "ESPHighlight"
+    self.Highlight.FillColor = self.Settings.FillColor
+    self.Highlight.OutlineColor = self.Settings.OutlineColor
+    self.Highlight.FillTransparency = self.Settings.FillTransparency
+    self.Highlight.OutlineTransparency = self.Settings.OutlineTransparency
+    self.Highlight.Adornee = self.Model
+    self.Highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    self.Highlight.Parent = self.Model
+    
+    -- Criar BillboardGui para texto
+    local adornee = self.Model:FindFirstChild("Head") or 
+                    self.Model:FindFirstChild("HumanoidRootPart") or 
+                    self.Model.PrimaryPart
+    
+    if adornee then
+        self.Billboard = Instance.new("BillboardGui")
+        self.Billboard.Name = "ESPBillboard"
+        self.Billboard.Size = UDim2.new(0, 200, 0, 50)
+        self.Billboard.StudsOffset = Vector3.new(0, 3, 0)
+        self.Billboard.AlwaysOnTop = true
+        self.Billboard.Adornee = adornee
+        self.Billboard.Parent = self.Model
+        
+        self.TextLabel = Instance.new("TextLabel")
+        self.TextLabel.Name = "ESPText"
+        self.TextLabel.Size = UDim2.new(1, 0, 1, 0)
+        self.TextLabel.BackgroundTransparency = 1
+        self.TextLabel.TextColor3 = self.Settings.TextColor
+        self.TextLabel.TextSize = self.Settings.TextSize
+        self.TextLabel.Font = self.Settings.TextFont
+        self.TextLabel.TextStrokeTransparency = 0
+        self.TextLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+        self.TextLabel.Parent = self.Billboard
+    end
+    
+    -- Criar Tracer
+    if self.Settings.TracerEnabled then
+        self.Tracer = Drawing.new("Line")
+        self.Tracer.Thickness = self.Settings.TracerThickness
+        self.Tracer.Color = self.Settings.TracerColor or self.Settings.OutlineColor
+        self.Tracer.Transparency = 1
+        self.Tracer.Visible = false
+    end
+    
+    -- Criar Arrow
+    if self.Settings.ArrowEnabled then
+        self.Arrow = Drawing.new("Triangle")
+        self.Arrow.Thickness = 1
+        self.Arrow.Filled = true
+        self.Arrow.Color = self.Settings.ArrowColor or self.Settings.OutlineColor
+        self.Arrow.Transparency = 1
+        self.Arrow.Visible = false
+    end
+end
+
+function ESPObject:GetText()
+    local text = ""
+    local player = Players:GetPlayerFromCharacter(self.Model)
+    local humanoid = self.Model:FindFirstChildOfClass("Humanoid")
+    
+    -- Nome
+    if self.Settings.ShowName then
+        if player then
+            text = player.Name
+        else
+            text = self.Model.Name
+        end
+    end
+    
+    -- HP
+    if self.Settings.ShowHealth and humanoid then
+        if text ~= "" then
+            text = string.format("%s [%.0f HP]", text, humanoid.Health)
+        else
+            text = string.format("[%.0f HP]", humanoid.Health)
+        end
+    end
+    
+    -- Distância
+    if self.Settings.ShowDistance then
+        local rootPart = self.Model:FindFirstChild("HumanoidRootPart") or self.Model.PrimaryPart
+        if rootPart and LocalPlayer.Character then
+            local localRoot = LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if localRoot then
+                local distance = (localRoot.Position - rootPart.Position).Magnitude
+                if text ~= "" then
+                    text = string.format("%s [%.0fm]", text, distance)
+                else
+                    text = string.format("[%.0fm]", distance)
+                end
+            end
+        end
+    end
+    
+    return text
+end
+
+function ESPObject:Update()
+    if not self.Active or not self.Model or not self.Model.Parent then
+        self:Destroy()
+        return
+    end
+    
+    if not self.Settings.Enabled then
+        self:SetVisible(false)
+        return
+    end
+    
+    local rootPart = self.Model:FindFirstChild("HumanoidRootPart") or 
+                     self.Model:FindFirstChild("Head") or 
+                     self.Model.PrimaryPart
+    
+    if not rootPart then
+        self:SetVisible(false)
+        return
+    end
+    
+    -- Verificar distância
+    local distance = (Camera.CFrame.Position - rootPart.Position).Magnitude
+    if distance > self.Settings.MaxDistance then
+        self:SetVisible(false)
+        return
+    end
+    
+    -- Atualizar texto
+    if self.TextLabel then
+        self.TextLabel.Text = self:GetText()
+    end
+    
+    -- Verificar se está na tela
+    local position, onScreen = Camera:WorldToViewportPoint(rootPart.Position)
+    
+    -- Atualizar Highlight e Billboard
+    if self.Highlight then
+        self.Highlight.Enabled = true
+    end
+    
+    if onScreen then
+        -- Player na tela
+        if self.Billboard then
+            self.Billboard.Enabled = true
+        end
+        
+        -- Atualizar Tracer
+        if self.Settings.TracerEnabled and self.Tracer then
+            local fromPos
+            if self.Settings.TracerFrom == "Top" then
+                fromPos = Vector2.new(Camera.ViewportSize.X / 2, 0)
+            elseif self.Settings.TracerFrom == "Center" then
+                fromPos = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+            else
+                fromPos = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y)
+            end
+            
+            self.Tracer.From = fromPos
+            self.Tracer.To = Vector2.new(position.X, position.Y)
+            self.Tracer.Visible = true
+        end
+        
+        -- Esconder Arrow
+        if self.Arrow then
+            self.Arrow.Visible = false
+        end
+    else
+        -- Player fora da tela
+        if self.Billboard then
+            self.Billboard.Enabled = false
+        end
+        
+        if self.Tracer then
+            self.Tracer.Visible = false
+        end
+        
+        -- Mostrar Arrow
+        if self.Settings.ArrowEnabled and self.Arrow then
+            self:UpdateArrow(rootPart.Position)
+        end
+    end
+end
+
+function ESPObject:UpdateArrow(targetPosition)
+    if not self.Arrow then return end
+    
+    local centerOffset = self.Settings.ArrowCenterOffset
+    local screenCenter = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+    
+    local direction = (targetPosition - Camera.CFrame.Position).Unit
+    local right = Camera.CFrame.RightVector
+    local up = Camera.CFrame.UpVector
+    
+    local x = direction:Dot(right)
+    local y = -direction:Dot(up)
+    
+    local angle = math.atan2(y, x)
+    
+    local arrowPos = screenCenter + Vector2.new(
+        math.cos(angle) * centerOffset,
+        math.sin(angle) * centerOffset
+    )
+    
+    local size = self.Settings.ArrowSize
+    
+    local point1 = arrowPos + Vector2.new(math.cos(angle) * size, math.sin(angle) * size)
+    local point2 = arrowPos + Vector2.new(
+        math.cos(angle + 2.5) * (size * 0.6),
+        math.sin(angle + 2.5) * (size * 0.6)
+    )
+    local point3 = arrowPos + Vector2.new(
+        math.cos(angle - 2.5) * (size * 0.6),
+        math.sin(angle - 2.5) * (size * 0.6)
+    )
+    
+    self.Arrow.PointA = point1
+    self.Arrow.PointB = point2
+    self.Arrow.PointC = point3
+    self.Arrow.Visible = true
+end
+
+function ESPObject:SetVisible(visible)
+    if self.Highlight then
+        self.Highlight.Enabled = visible
+    end
+    if self.Billboard then
+        self.Billboard.Enabled = visible
+    end
+    if self.Tracer then
+        self.Tracer.Visible = false
+    end
+    if self.Arrow then
+        self.Arrow.Visible = false
+    end
+end
+
+function ESPObject:UpdateSettings(newSettings)
+    for key, value in pairs(newSettings) do
+        self.Settings[key] = value
+    end
+    
+    -- Atualizar componentes visuais
+    if self.Highlight then
+        self.Highlight.FillColor = self.Settings.FillColor
+        self.Highlight.OutlineColor = self.Settings.OutlineColor
+        self.Highlight.FillTransparency = self.Settings.FillTransparency
+        self.Highlight.OutlineTransparency = self.Settings.OutlineTransparency
+    end
+    
+    if self.TextLabel then
+        self.TextLabel.TextColor3 = self.Settings.TextColor
+        self.TextLabel.TextSize = self.Settings.TextSize
+        self.TextLabel.Font = self.Settings.TextFont
+    end
+    
+    if self.Tracer then
+        self.Tracer.Color = self.Settings.TracerColor or self.Settings.OutlineColor
+        self.Tracer.Thickness = self.Settings.TracerThickness
+    end
+    
+    if self.Arrow then
+        self.Arrow.Color = self.Settings.ArrowColor or self.Settings.OutlineColor
+    end
+end
+
+function ESPObject:StartUpdateLoop()
+    local connection = RunService.RenderStepped:Connect(function()
+        self:Update()
+    end)
+    table.insert(self.Connections, connection)
+end
+
+function ESPObject:Destroy()
+    self.Active = false
+    
+    -- Desconectar eventos
+    for _, connection in ipairs(self.Connections) do
+        connection:Disconnect()
+    end
+    
+    -- Destruir componentes
+    if self.Highlight then
+        self.Highlight:Destroy()
+    end
+    if self.Billboard then
+        self.Billboard:Destroy()
+    end
+    if self.Tracer then
+        self.Tracer:Remove()
+    end
+    if self.Arrow then
+        self.Arrow:Remove()
+    end
+    
+    -- Remover da lista de instâncias
+    ESPLibrary.Instances[self.Model] = nil
+end
+
+-- ========================================
+-- FUNÇÕES PRINCIPAIS DA BIBLIOTECA
+-- ========================================
+
+function ESPLibrary:Add(model, customSettings)
+    if not model or not model:IsA("Model") then
+        warn("[ESP Library] O objeto fornecido não é um Model válido!")
+        return nil
+    end
+    
+    -- Se já existe ESP neste model, destruir o antigo
+    if self.Instances[model] then
+        self.Instances[model]:Destroy()
+    end
+    
+    -- Criar novo ESP
+    local esp = ESPObject.new(model, customSettings)
+    self.Instances[model] = esp
+    
+    return esp
+end
+
+function ESPLibrary:Remove(model)
+    if self.Instances[model] then
+        self.Instances[model]:Destroy()
+        self.Instances[model] = nil
+        return true
+    end
+    return false
+end
+
+function ESPLibrary:Clear()
+    for model, esp in pairs(self.Instances) do
+        esp:Destroy()
+    end
+    self.Instances = {}
+end
+
+function ESPLibrary:Get(model)
+    return self.Instances[model]
+end
+
+function ESPLibrary:GetAll()
+    return self.Instances
+end
+
+function ESPLibrary:UpdateAll(newSettings)
+    for _, esp in pairs(self.Instances) do
+        esp:UpdateSettings(newSettings)
+    end
+end
+
+-- ========================================
+-- FUNÇÕES AUXILIARES
+-- ========================================
+
+function ESPLibrary:AddPlayer(player, customSettings)
+    if not player or not player:IsA("Player") then
+        warn("[ESP Library] O objeto fornecido não é um Player válido!")
+        return nil
+    end
+    
+    local function addESP(character)
+        if character and character ~= LocalPlayer.Character then
+            return self:Add(character, customSettings)
+        end
+    end
+    
+    -- Adicionar no character atual
+    if player.Character then
+        addESP(player.Character)
+    end
+    
+    -- Adicionar quando respawnar
+    player.CharacterAdded:Connect(function(character)
+        task.wait(0.5) -- Aguardar character carregar
+        addESP(character)
+    end)
+end
+
+function ESPLibrary:AddAllPlayers(customSettings)
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            self:AddPlayer(player, customSettings)
+        end
+    end
+    
+    -- Adicionar novos players que entrarem
+    Players.PlayerAdded:Connect(function(player)
+        self:AddPlayer(player, customSettings)
+    end)
+end
+
+function ESPLibrary:RemovePlayer(player)
+    if player.Character then
+        self:Remove(player.Character)
+    end
+end
+
+function ESPLibrary:SetEnabled(enabled)
+    for _, esp in pairs(self.Instances) do
+        esp.Settings.Enabled = enabled
+    end
+end
+
+-- ========================================
+-- RETORNAR BIBLIOTECA
+-- ========================================
+return ESPLibrary
