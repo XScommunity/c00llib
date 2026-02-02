@@ -1,507 +1,392 @@
 --[[
     ╔═══════════════════════════════════════════════════════════╗
-    ║           ESP LIBRARY - STANDALONE VERSION                ║
-    ║              Biblioteca de ESP para Roblox                ║
+    ║           ADVANCED ESP LIBRARY V2                         ║
+    ║              Simples, Bonito e Universal                  ║
     ╚═══════════════════════════════════════════════════════════╝
     
-    Autor: Assistant
-    Versão: 1.0
-    Data: 2026
-    
-    Descrição:
-    Biblioteca completa de ESP (Extra Sensory Perception) para Roblox
-    com suporte a Highlight, Tracers, Setas direcionais e BillboardGui.
-]]--
+    Funcionalidades:
+    - Suporte a Jogadores, Models e Parts
+    - Box ESP 2D (Caixa)
+    - Health Bar (Barra de Vida Dinâmica)
+    - Tracers (Linha até o jogador)
+    - NameTags & Distância
+    - Team Check
+    - Sistema de Configuração fácil
+]]
 
-local ESPLibrary = {}
-ESPLibrary.__index = ESPLibrary
-ESPLibrary.Version = "1.0"
-ESPLibrary.Instances = {}
+local ESP = {}
+ESP.__index = ESP
+ESP.Objects = {} -- Armazena todos os objetos ativos no ESP
+ESP.Connections = {}
 
 -- Serviços
-local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local Workspace = game:GetService("Workspace")
-
--- Variáveis locais
-local Camera = Workspace.CurrentCamera
+local Players = game:GetService("Players")
+local Camera = workspace.CurrentCamera
 local LocalPlayer = Players.LocalPlayer
 
--- ========================================
--- CONFIGURAÇÕES PADRÃO
--- ========================================
-ESPLibrary.DefaultSettings = {
-    -- Visual
-    FillColor = Color3.fromRGB(255, 255, 255),
-    OutlineColor = Color3.fromRGB(255, 255, 255),
-    TextColor = Color3.fromRGB(255, 255, 255),
+-- ==========================================
+-- CONFIGURAÇÃO PRINCIPAL
+-- ==========================================
+ESP.Settings = {
+    Enabled = true,
+    MaxDistance = 1000,
     
-    -- Transparência
-    FillTransparency = 0.5,
-    OutlineTransparency = 0,
-    
-    -- Texto
-    TextSize = 16,
-    TextFont = Enum.Font.Code,
-    ShowName = true,
-    ShowHealth = true,
-    ShowDistance = false,
-    
-    -- Distância
-    MaxDistance = 5000,
-    
-    -- Tracer
-    TracerEnabled = true,
-    TracerFrom = "Bottom", -- "Top", "Center", "Bottom"
-    TracerThickness = 2,
-    TracerColor = nil, -- nil = usa OutlineColor
-    
-    -- Seta (Arrow)
-    ArrowEnabled = true,
-    ArrowCenterOffset = 300,
-    ArrowSize = 20,
-    ArrowColor = nil, -- nil = usa OutlineColor
-    
-    -- Outros
+    -- Team Check (Ignorar jogadores do seu time)
     TeamCheck = false,
-    Enabled = true
+    
+    -- Visuais
+    BoxColor = Color3.fromRGB(255, 255, 255), -- Cor da caixa
+    BoxTransparency = 0.5, -- Transparência da caixa
+    BoxThickness = 1,
+    
+    HealthBar = true, -- Mostrar barra de vida?
+    HealthBarSide = "Left", -- "Left" ou "Right"
+    
+    NameTag = true,
+    NameTagColor = Color3.fromRGB(255, 255, 255),
+    ShowDistance = true,
+    
+    Tracer = false,
+    TracerColor = Color3.fromRGB(255, 0, 0),
+    TracerOrigin = "Bottom", -- "Bottom" (meio da tela embaixo) ou "Center" ou "Mouse"
+    TracerThickness = 1,
+    
+    UseHighlight = false -- Usar Highlight 3D junto com o 2D? (Pode ficar pesado)
 }
 
--- ========================================
--- CLASSE ESP INDIVIDUAL
--- ========================================
-local ESPObject = {}
-ESPObject.__index = ESPObject
+-- ==========================================
+-- FUNÇÕES UTILITÁRIAS
+-- ==========================================
 
-function ESPObject.new(model, settings)
-    local self = setmetatable({}, ESPObject)
-    
-    -- Propriedades
-    self.Model = model
-    self.Settings = settings or {}
-    self.Active = true
-    self.Connections = {}
-    
-    -- Mesclar settings com padrão
-    for key, value in pairs(ESPLibrary.DefaultSettings) do
-        if self.Settings[key] == nil then
-            self.Settings[key] = value
-        end
-    end
-    
-    -- Criar componentes
-    self:CreateComponents()
-    
-    -- Iniciar update loop
-    self:StartUpdateLoop()
-    
-    return self
+-- Retorna as coordenadas da tela e se está visível
+local function toViewport(pos)
+    local screenPos, onScreen = Camera:WorldToViewportPoint(pos)
+    return Vector2.new(screenPos.X, screenPos.Y), onScreen, screenPos.Z
 end
 
-function ESPObject:CreateComponents()
-    -- Criar Highlight
-    self.Highlight = Instance.new("Highlight")
-    self.Highlight.Name = "ESPHighlight"
-    self.Highlight.FillColor = self.Settings.FillColor
-    self.Highlight.OutlineColor = self.Settings.OutlineColor
-    self.Highlight.FillTransparency = self.Settings.FillTransparency
-    self.Highlight.OutlineTransparency = self.Settings.OutlineTransparency
-    self.Highlight.Adornee = self.Model
-    self.Highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-    self.Highlight.Parent = self.Model
-    
-    -- Criar BillboardGui para texto
-    local adornee = self.Model:FindFirstChild("Head") or 
-                    self.Model:FindFirstChild("HumanoidRootPart") or 
-                    self.Model.PrimaryPart
-    
-    if adornee then
-        self.Billboard = Instance.new("BillboardGui")
-        self.Billboard.Name = "ESPBillboard"
-        self.Billboard.Size = UDim2.new(0, 200, 0, 50)
-        self.Billboard.StudsOffset = Vector3.new(0, 3, 0)
-        self.Billboard.AlwaysOnTop = true
-        self.Billboard.Adornee = adornee
-        self.Billboard.Parent = self.Model
-        
-        self.TextLabel = Instance.new("TextLabel")
-        self.TextLabel.Name = "ESPText"
-        self.TextLabel.Size = UDim2.new(1, 0, 1, 0)
-        self.TextLabel.BackgroundTransparency = 1
-        self.TextLabel.TextColor3 = self.Settings.TextColor
-        self.TextLabel.TextSize = self.Settings.TextSize
-        self.TextLabel.Font = self.Settings.TextFont
-        self.TextLabel.TextStrokeTransparency = 0
-        self.TextLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
-        self.TextLabel.Parent = self.Billboard
-    end
-    
-    -- Criar Tracer
-    if self.Settings.TracerEnabled then
-        self.Tracer = Drawing.new("Line")
-        self.Tracer.Thickness = self.Settings.TracerThickness
-        self.Tracer.Color = self.Settings.TracerColor or self.Settings.OutlineColor
-        self.Tracer.Transparency = 1
-        self.Tracer.Visible = false
-    end
-    
-    -- Criar Arrow
-    if self.Settings.ArrowEnabled then
-        self.Arrow = Drawing.new("Triangle")
-        self.Arrow.Thickness = 1
-        self.Arrow.Filled = true
-        self.Arrow.Color = self.Settings.ArrowColor or self.Settings.OutlineColor
-        self.Arrow.Transparency = 1
-        self.Arrow.Visible = false
-    end
+-- Calcula a cor da vida (Verde -> Vermelho)
+local function getHealthColor(hp, maxHp)
+    local percent = math.clamp(hp / maxHp, 0, 1)
+    return Color3.fromRGB(255 * (1 - percent), 255 * percent, 0)
 end
 
-function ESPObject:GetText()
-    local text = ""
-    local player = Players:GetPlayerFromCharacter(self.Model)
-    local humanoid = self.Model:FindFirstChildOfClass("Humanoid")
+-- Desenhar caixa 2D
+local function drawBox(object, espData)
+    if not espData.Box then espData.Box = Drawing.new("Square") end
+    local box = espData.Box
     
-    -- Nome
-    if self.Settings.ShowName then
-        if player then
-            text = player.Name
-        else
-            text = self.Model.Name
-        end
-    end
+    box.Visible = ESP.Settings.Enabled
+    box.Color = ESP.Settings.BoxColor
+    box.Thickness = ESP.Settings.BoxThickness
+    box.Filled = false
+    box.Transparency = ESP.Settings.BoxTransparency
     
-    -- HP
-    if self.Settings.ShowHealth and humanoid then
-        if text ~= "" then
-            text = string.format("%s [%.0f HP]", text, humanoid.Health)
-        else
-            text = string.format("[%.0f HP]", humanoid.Health)
-        end
-    end
+    return box
+end
+
+-- Desenhar Barra de Vida
+local function drawHealthBar(object, espData, health, maxHealth)
+    if not ESP.Settings.HealthBar then return end
     
-    -- Distância
-    if self.Settings.ShowDistance then
-        local rootPart = self.Model:FindFirstChild("HumanoidRootPart") or self.Model.PrimaryPart
-        if rootPart and LocalPlayer.Character then
-            local localRoot = LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-            if localRoot then
-                local distance = (localRoot.Position - rootPart.Position).Magnitude
-                if text ~= "" then
-                    text = string.format("%s [%.0fm]", text, distance)
-                else
-                    text = string.format("[%.0fm]", distance)
-                end
-            end
-        end
-    end
+    -- Container (Fundo)
+    if not espData.HealthBg then espData.HealthBg = Drawing.new("Square") end
+    local bg = espData.HealthBg
+    
+    bg.Visible = ESP.Settings.Enabled
+    bg.Color = Color3.new(0, 0, 0)
+    bg.Filled = true
+    bg.Thickness = 0
+    
+    -- Vida (Frente)
+    if not espData.HealthVal then espData.HealthVal = Drawing.new("Square") end
+    local val = espData.HealthVal
+    
+    val.Visible = ESP.Settings.Enabled
+    val.Color = getHealthColor(health, maxHealth)
+    val.Filled = true
+    val.Thickness = 0
+    
+    return bg, val
+end
+
+-- Desenhar Texto (Nome/Dist)
+local function drawText(object, espData)
+    if not ESP.Settings.NameTag and not ESP.Settings.ShowDistance then return end
+    
+    if not espData.Text then espData.Text = Drawing.new("Text") end
+    local text = espData.Text
+    
+    text.Visible = ESP.Settings.Enabled
+    text.Color = ESP.Settings.NameTagColor
+    text.Size = 16
+    text.Center = true
+    text.Outline = true
+    text.Font = Drawing.Fonts.Plex
     
     return text
 end
 
-function ESPObject:Update()
-    if not self.Active or not self.Model or not self.Model.Parent then
-        self:Destroy()
+-- Desenhar Tracer
+local function drawTracer(object, espData)
+    if not ESP.Settings.Tracer then return end
+    
+    if not espData.Tracer then espData.Tracer = Drawing.new("Line") end
+    local line = espData.Tracer
+    
+    line.Visible = ESP.Settings.Enabled
+    line.Color = ESP.Settings.TracerColor
+    line.Thickness = ESP.Settings.TracerThickness
+    
+    return line
+end
+
+-- ==========================================
+-- CLASSE DE OBJETO ESP
+-- ==========================================
+local ESPEntry = {}
+ESPEntry.__index = ESPEntry
+
+function ESPEntry.new(instance)
+    local self = setmetatable({}, ESPEntry)
+    
+    self.Instance = instance
+    self.Drawings = {} -- Tabela para guardar os objetos 'Drawing'
+    
+    -- Adicionar Highlight 3D se ativado
+    if ESP.Settings.UseHighlight then
+        local hl = Instance.new("Highlight")
+        hl.Name = "ESP_Highlight"
+        hl.FillTransparency = 0.8
+        hl.OutlineTransparency = 0
+        hl.Adornee = instance
+        hl.Parent = instance
+        self.Highlight = hl
+    end
+    
+    table.insert(ESP.Objects, self)
+    return self
+end
+
+function ESPEntry:Update()
+    local instance = self.Instance
+    
+    -- Verificar se o objeto ainda existe
+    if not instance or not instance.Parent then
+        self:Remove()
+        return
+    end
+
+    -- Encontrar a parte principal (HumanoidRootPart, PrimaryPart ou a própria Part)
+    local rootPart = instance:FindFirstChild("HumanoidRootPart") 
+                  or instance:FindFirstChild("Torso")
+                  or instance.PrimaryPart
+                  or (instance:IsA("BasePart") and instance)
+                  
+    if not rootPart then 
+        self:Hide()
+        return 
+    end
+
+    -- Informações de Jogador
+    local player = Players:GetPlayerFromCharacter(instance)
+    local isPlayer = player ~= nil
+    
+    -- Team Check
+    if ESP.Settings.TeamCheck and isPlayer and player.Team == LocalPlayer.Team then
+        self:Hide()
         return
     end
     
-    if not self.Settings.Enabled then
-        self:SetVisible(false)
+    -- Distância Check
+    local distance = (LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") and (LocalPlayer.Character.HumanoidRootPart.Position - rootPart.Position).Magnitude) or 9999
+    if distance > ESP.Settings.MaxDistance then
+        self:Hide()
         return
     end
-    
-    local rootPart = self.Model:FindFirstChild("HumanoidRootPart") or 
-                     self.Model:FindFirstChild("Head") or 
-                     self.Model.PrimaryPart
-    
-    if not rootPart then
-        self:SetVisible(false)
+
+    -- Câmera Check
+    local screenPos, onScreen, depth = toViewport(rootPart.Position)
+    if not onScreen or depth < 0 then
+        self:Hide()
         return
     end
+
+    -- ==========================================
+    -- LÓGICA DE DESENHO (O DESENHO BONITO)
+    -- ==========================================
     
-    -- Verificar distância
-    local distance = (Camera.CFrame.Position - rootPart.Position).Magnitude
-    if distance > self.Settings.MaxDistance then
-        self:SetVisible(false)
-        return
+    -- Calcular tamanho da caixa (Baseado no tamanho do objeto)
+    -- Para Models, tentamos pegar o BoundingBox, para Parts usamos o Size
+    local size = instance:IsA("Model") and instance:GetExtentsSize() or instance.Size
+    local scaleFactor = 1 / math.tan(math.rad(Camera.FieldOfView / 2)) * depth
+    local width = (size.X * 480) / scaleFactor -- Aproximação para largura
+    local height = (size.Y * 480) / scaleFactor -- Aproximação para altura
+    
+    -- Ajuste fino para Models verticais (jogadores)
+    if instance:IsA("Model") and instance:FindFirstChildOfClass("Humanoid") then
+        height = height * 1.2 -- Aumenta a altura da caixa para cobrer o jogador todo
     end
     
-    -- Atualizar texto
-    if self.TextLabel then
-        self.TextLabel.Text = self:GetText()
+    local x = screenPos.X
+    local y = screenPos.Y
+    local halfW = width / 2
+    local halfH = height / 2
+    
+    -- 1. Box (Caixa)
+    local box = drawBox(self, self.Drawings)
+    box.Size = Vector2.new(width, height)
+    box.Position = Vector2.new(x - halfW, y - halfH)
+    
+    -- 2. Health Bar
+    local health = 100
+    local maxHealth = 100
+    local humanoid = instance:FindFirstChildOfClass("Humanoid")
+    
+    if humanoid then
+        health = humanoid.Health
+        maxHealth = humanoid.MaxHealth
     end
     
-    -- Verificar se está na tela
-    local position, onScreen = Camera:WorldToViewportPoint(rootPart.Position)
+    local hpBg, hpVal = drawHealthBar(self, self.Drawings, health, maxHealth)
     
-    -- Atualizar Highlight e Billboard
-    if self.Highlight then
-        self.Highlight.Enabled = true
+    if hpBg and hpVal then
+        local barWidth = 3
+        local barHeight = height
+        
+        hpBg.Size = Vector2.new(barWidth, barHeight)
+        hpBg.Position = Vector2.new(x - halfW - (ESP.Settings.HealthBarSide == "Left" and barWidth + 2 or 0), y - halfH)
+        
+        local healthPercent = math.clamp(health / maxHealth, 0, 1)
+        hpVal.Size = Vector2.new(barWidth, barHeight * healthPercent)
+        hpVal.Position = Vector2.new(hpBg.Position.X, hpBg.Position.Y + (barHeight * (1 - healthPercent)))
     end
     
-    if onScreen then
-        -- Player na tela
-        if self.Billboard then
-            self.Billboard.Enabled = true
+    -- 3. NameTag & Distância
+    local textObj = drawText(self, self.Drawings)
+    if textObj then
+        local displayName = player and player.Name or instance.Name
+        local info = displayName
+        
+        if ESP.Settings.ShowDistance then
+            info = string.format("%s [%d]", info, math.floor(distance))
         end
         
-        -- Atualizar Tracer
-        if self.Settings.TracerEnabled and self.Tracer then
-            local fromPos
-            if self.Settings.TracerFrom == "Top" then
-                fromPos = Vector2.new(Camera.ViewportSize.X / 2, 0)
-            elseif self.Settings.TracerFrom == "Center" then
-                fromPos = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
-            else
-                fromPos = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y)
-            end
-            
-            self.Tracer.From = fromPos
-            self.Tracer.To = Vector2.new(position.X, position.Y)
-            self.Tracer.Visible = true
-        end
+        textObj.Text = info
+        textObj.Position = Vector2.new(x, y - halfH - 15)
+    end
+    
+    -- 4. Tracer
+    local tracer = drawTracer(self, self.Drawings)
+    if tracer then
+        tracer.From = Vector2.new(x, y + halfH) -- Pés do alvo
         
-        -- Esconder Arrow
-        if self.Arrow then
-            self.Arrow.Visible = false
-        end
-    else
-        -- Player fora da tela
-        if self.Billboard then
-            self.Billboard.Enabled = false
-        end
-        
-        if self.Tracer then
-            self.Tracer.Visible = false
-        end
-        
-        -- Mostrar Arrow
-        if self.Settings.ArrowEnabled and self.Arrow then
-            self:UpdateArrow(rootPart.Position)
+        if ESP.Settings.TracerOrigin == "Bottom" then
+            tracer.To = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y)
+        elseif ESP.Settings.TracerOrigin == "Center" then
+            tracer.To = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+        elseif ESP.Settings.TracerOrigin == "Mouse" then
+            local mouse = LocalPlayer:GetMouse()
+            tracer.To = Vector2.new(mouse.X, mouse.Y)
         end
     end
 end
 
-function ESPObject:UpdateArrow(targetPosition)
-    if not self.Arrow then return end
-    
-    local centerOffset = self.Settings.ArrowCenterOffset
-    local screenCenter = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
-    
-    local direction = (targetPosition - Camera.CFrame.Position).Unit
-    local right = Camera.CFrame.RightVector
-    local up = Camera.CFrame.UpVector
-    
-    local x = direction:Dot(right)
-    local y = -direction:Dot(up)
-    
-    local angle = math.atan2(y, x)
-    
-    local arrowPos = screenCenter + Vector2.new(
-        math.cos(angle) * centerOffset,
-        math.sin(angle) * centerOffset
-    )
-    
-    local size = self.Settings.ArrowSize
-    
-    local point1 = arrowPos + Vector2.new(math.cos(angle) * size, math.sin(angle) * size)
-    local point2 = arrowPos + Vector2.new(
-        math.cos(angle + 2.5) * (size * 0.6),
-        math.sin(angle + 2.5) * (size * 0.6)
-    )
-    local point3 = arrowPos + Vector2.new(
-        math.cos(angle - 2.5) * (size * 0.6),
-        math.sin(angle - 2.5) * (size * 0.6)
-    )
-    
-    self.Arrow.PointA = point1
-    self.Arrow.PointB = point2
-    self.Arrow.PointC = point3
-    self.Arrow.Visible = true
+function ESPEntry:Hide()
+    for _, drawing in pairs(self.Drawings) do
+        if drawing then drawing.Visible = false end
+    end
+    if self.Highlight then self.Highlight.Enabled = false end
 end
 
-function ESPObject:SetVisible(visible)
-    if self.Highlight then
-        self.Highlight.Enabled = visible
+function ESPEntry:Remove()
+    self:Hide()
+    for _, drawing in pairs(self.Drawings) do
+        if drawing then drawing:Remove() end
     end
-    if self.Billboard then
-        self.Billboard.Enabled = visible
-    end
-    if self.Tracer then
-        self.Tracer.Visible = false
-    end
-    if self.Arrow then
-        self.Arrow.Visible = false
-    end
+    if self.Highlight then self.Highlight:Destroy() end
+    
+    -- Remover da lista principal
+    local index = table.find(ESP.Objects, self)
+    if index then table.remove(ESP.Objects, index) end
 end
 
-function ESPObject:UpdateSettings(newSettings)
-    for key, value in pairs(newSettings) do
-        self.Settings[key] = value
-    end
-    
-    -- Atualizar componentes visuais
-    if self.Highlight then
-        self.Highlight.FillColor = self.Settings.FillColor
-        self.Highlight.OutlineColor = self.Settings.OutlineColor
-        self.Highlight.FillTransparency = self.Settings.FillTransparency
-        self.Highlight.OutlineTransparency = self.Settings.OutlineTransparency
-    end
-    
-    if self.TextLabel then
-        self.TextLabel.TextColor3 = self.Settings.TextColor
-        self.TextLabel.TextSize = self.Settings.TextSize
-        self.TextLabel.Font = self.Settings.TextFont
-    end
-    
-    if self.Tracer then
-        self.Tracer.Color = self.Settings.TracerColor or self.Settings.OutlineColor
-        self.Tracer.Thickness = self.Settings.TracerThickness
-    end
-    
-    if self.Arrow then
-        self.Arrow.Color = self.Settings.ArrowColor or self.Settings.OutlineColor
-    end
-end
+-- ==========================================
+-- INICIALIZAÇÃO E LOOP PRINCIPAL
+-- ==========================================
 
-function ESPObject:StartUpdateLoop()
-    local connection = RunService.RenderStepped:Connect(function()
-        self:Update()
-    end)
-    table.insert(self.Connections, connection)
-end
-
-function ESPObject:Destroy()
-    self.Active = false
-    
-    -- Desconectar eventos
-    for _, connection in ipairs(self.Connections) do
-        connection:Disconnect()
+function ESP:Load(config)
+    -- Atualizar configurações com o input do usuário
+    for k, v in pairs(config) do
+        self.Settings[k] = v
     end
     
-    -- Destruir componentes
-    if self.Highlight then
-        self.Highlight:Destroy()
-    end
-    if self.Billboard then
-        self.Billboard:Destroy()
-    end
-    if self.Tracer then
-        self.Tracer:Remove()
-    end
-    if self.Arrow then
-        self.Arrow:Remove()
-    end
-    
-    -- Remover da lista de instâncias
-    ESPLibrary.Instances[self.Model] = nil
-end
-
--- ========================================
--- FUNÇÕES PRINCIPAIS DA BIBLIOTECA
--- ========================================
-
-function ESPLibrary:Add(model, customSettings)
-    if not model or not model:IsA("Model") then
-        warn("[ESP Library] O objeto fornecido não é um Model válido!")
-        return nil
-    end
-    
-    -- Se já existe ESP neste model, destruir o antigo
-    if self.Instances[model] then
-        self.Instances[model]:Destroy()
-    end
-    
-    -- Criar novo ESP
-    local esp = ESPObject.new(model, customSettings)
-    self.Instances[model] = esp
-    
-    return esp
-end
-
-function ESPLibrary:Remove(model)
-    if self.Instances[model] then
-        self.Instances[model]:Destroy()
-        self.Instances[model] = nil
-        return true
-    end
-    return false
-end
-
-function ESPLibrary:Clear()
-    for model, esp in pairs(self.Instances) do
-        esp:Destroy()
-    end
-    self.Instances = {}
-end
-
-function ESPLibrary:Get(model)
-    return self.Instances[model]
-end
-
-function ESPLibrary:GetAll()
-    return self.Instances
-end
-
-function ESPLibrary:UpdateAll(newSettings)
-    for _, esp in pairs(self.Instances) do
-        esp:UpdateSettings(newSettings)
-    end
-end
-
--- ========================================
--- FUNÇÕES AUXILIARES
--- ========================================
-
-function ESPLibrary:AddPlayer(player, customSettings)
-    if not player or not player:IsA("Player") then
-        warn("[ESP Library] O objeto fornecido não é um Player válido!")
-        return nil
-    end
-    
-    local function addESP(character)
-        if character and character ~= LocalPlayer.Character then
-            return self:Add(character, customSettings)
-        end
-    end
-    
-    -- Adicionar no character atual
-    if player.Character then
-        addESP(player.Character)
-    end
-    
-    -- Adicionar quando respawnar
-    player.CharacterAdded:Connect(function(character)
-        task.wait(0.5) -- Aguardar character carregar
-        addESP(character)
-    end)
-end
-
-function ESPLibrary:AddAllPlayers(customSettings)
+    -- Conectar jogadores existentes
     for _, player in ipairs(Players:GetPlayers()) do
         if player ~= LocalPlayer then
-            self:AddPlayer(player, customSettings)
+            self:AddPlayer(player)
         end
     end
     
-    -- Adicionar novos players que entrarem
+    -- Conectar novos jogadores
     Players.PlayerAdded:Connect(function(player)
-        self:AddPlayer(player, customSettings)
+        self:AddPlayer(player)
+    end)
+    
+    -- Remover jogadores que saíram (limpeza automática)
+    Players.PlayerRemoving:Connect(function(player)
+        for i, obj in ipairs(self.Objects) do
+            if obj.Instance == player.Character then
+                obj:Remove()
+            end
+        end
+    end)
+    
+    -- Iniciar Loop de Renderização
+    if not self.RenderConnection then
+        self.RenderConnection = RunService.RenderStepped:Connect(function()
+            if not self.Settings.Enabled then
+                for _, obj in ipairs(self.Objects) do
+                    obj:Hide()
+                end
+                return
+            end
+            
+            -- Atualizar todos os objetos
+            for i, obj in ipairs(self.Objects) do
+                -- Verificar se é Player e atualizar Character caso respawnou
+                local player = Players:GetPlayerFromCharacter(obj.Instance)
+                if player and player.Character ~= obj.Instance then
+                    obj:Remove() -- Remover o antigo
+                    self:AddPlayer(player) -- Adicionar o novo
+                else
+                    obj:Update()
+                end
+            end
+        end)
+    end
+end
+
+function ESP:AddPlayer(player)
+    if player.Character then
+        ESPEntry.new(player.Character)
+    end
+    player.CharacterAdded:Connect(function(char)
+        task.wait(0.5) -- Pequeno delay para garantir carregamento
+        ESPEntry.new(char)
     end)
 end
 
-function ESPLibrary:RemovePlayer(player)
-    if player.Character then
-        self:Remove(player.Character)
+function ESP:AddPart(part)
+    if part:IsA("BasePart") then
+        ESPEntry.new(part)
     end
 end
 
-function ESPLibrary:SetEnabled(enabled)
-    for _, esp in pairs(self.Instances) do
-        esp.Settings.Enabled = enabled
+function ESP:AddModel(model)
+    if model:IsA("Model") then
+        ESPEntry.new(model)
     end
 end
 
--- ========================================
--- RETORNAR BIBLIOTECA
--- ========================================
-return ESPLibrary
+return ESP
